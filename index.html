@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R2R: Reconstruct to Recognize</title>
+<meta name="description" content="R2R: Reconstruct to Recognize. Geometric pretraining as a foundation for multi-view visual disambiguation, with interactive results.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="R2R: Reconstruct to Recognize">
+<meta property="og:description" content="Geometric pretraining as a foundation for multi-view visual disambiguation.">
+<meta property="og:url" content="https://facebookresearch.github.io/r2r/">
+<meta property="og:image" content="https://facebookresearch.github.io/r2r/img/teaser.webp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <h1>
+      <span class="short">R2R</span>
+      Reconstruct to Recognize: Geometric Pretraining as a Foundation for Visual Disambiguation
+    </h1>
+    <div class="authors">
+      <span>Kevin Sheridan</span>
+      <span>Andrea Cohen</span>
+      <span>True Price</span>
+      <span>Akash Bapat</span>
+      <span>Luc Oth</span>
+    </div>
+    <div class="affiliation">Meta Reality Labs</div>
+    <div class="links">
+      <a class="button" href="assets/r2r.pdf">Paper</a>
+      <a class="button" href="https://github.com/facebookresearch/r2r">Code</a>
+      <a class="button secondary" href="#bibtex">BibTeX</a>
+    </div>
+    <nav class="nav" aria-label="Sections">
+      <a href="#outputs">Outputs</a>
+      <a href="#outliers">Filtering + BA</a>
+      <a href="#matching">Dense matching</a>
+    </nav>
+  </div>
+</header>
+
+<section id="overview" class="overview">
+  <div class="wrap">
+    <figure class="teaser">
+      <img src="img/teaser.webp" width="2240" height="475"
+           alt="R2R scores which photos of a collection show the same scene, clusters them, and reconstructs each cluster in 3D.">
+    </figure>
+    <div class="tldr">
+      <b class="tag">TL;DR</b> R2R first learns to <b>reconstruct</b> unordered images. Post-training
+      reuses the frozen geometric priors to <b>recognize</b> which images show the same scene: one
+      forward pass rejects look-alike images, and the network's own dense matcher refines the
+      reconstruction with guided bundle adjustment.
+    </div>
+  </div>
+</section>
+
+<section id="outputs" class="outputs">
+  <div class="wrap">
+    <h2>What R2R predicts</h2>
+    <p class="lede">
+      R2R runs on a set of unordered images. Frame 0 is the reference: every other frame is scored against it, and
+      the set is reconstructed in frame 0&rsquo;s camera coordinates.
+    </p>
+    <div class="od">
+      <div class="od-inputs">
+        <div class="od-label">Unordered images</div>
+        <div class="od-stack">
+          <figure class="od-frame ref"><img src="img/outputs/in-ref.webp" width="96" height="96" alt="Reference frame"><figcaption>frame 0</figcaption></figure>
+          <figure class="od-frame same"><img src="img/outputs/in-same-1.webp" width="96" height="96" alt="Frame of the same scene"><figcaption>same</figcaption></figure>
+          <figure class="od-frame same"><img src="img/outputs/in-same-2.webp" width="96" height="96" alt="Another frame of the same scene"><figcaption>same</figcaption></figure>
+          <figure class="od-frame diff"><img src="img/outputs/in-diff.webp" width="96" height="96" alt="Frame of a different, similar-looking scene"><figcaption>different</figcaption></figure>
+        </div>
+      </div>
+      <div class="od-arrow" aria-hidden="true"></div>
+      <div class="od-model"><span class="od-name">R2R</span><span class="od-sub">feed-forward</span></div>
+      <div class="od-arrow" aria-hidden="true"></div>
+      <div class="od-outputs">
+          <div class="od-card od-scene">
+            <div class="od-vis"><span class="od-box ref" title="frame 0"></span><span class="od-box yes">&#10003;</span><span class="od-box yes">&#10003;</span><span class="od-box no">&#10005;</span></div>
+            <h3>Same-scene probability</h3>
+            <p>For every frame, the probability that it shows the same scene as frame 0.</p>
+          </div>
+          <div class="od-card">
+            <div class="od-vis"><img src="img/outputs/pose.webp" width="64" height="64" alt="Frame 0 with the predicted cameras of other frames drawn as frustums"></div>
+            <h3>Camera poses</h3>
+            <p>Rotation and translation of every frame, relative to frame 0.</p>
+          </div>
+          <div class="od-card">
+            <div class="od-vis"><svg viewBox="0 0 96 64" width="96" height="64" aria-hidden="true"><path d="M12 32 L78 8 L78 56 Z" fill="#EEF0F3" stroke="#5B636E" stroke-width="2" stroke-linejoin="round"/><path d="M34 24 A24 24 0 0 1 34 40" fill="none" stroke="#E05A00" stroke-width="2"/><text x="40" y="36" font-size="12" fill="#B34700" font-style="italic">&#952;</text><circle cx="12" cy="32" r="3" fill="#5B636E"/></svg></div>
+            <h3>Intrinsics</h3>
+            <p>Focal length, as a field of view, for every frame.</p>
+          </div>
+          <div class="od-card">
+            <div class="od-vis"><img src="img/outputs/depth-1.webp" width="64" height="64" alt="Predicted depth map"><img src="img/outputs/depth-2.webp" width="64" height="64" alt="Predicted depth map of another frame"></div>
+            <h3>Depth + confidence</h3>
+            <p>Per-pixel depth for every frame, with a predicted variance.</p>
+          </div>
+          <div class="od-card">
+            <div class="od-vis"><img src="img/outputs/feat-1.webp" width="64" height="64" alt="Dense matching features, shown in false colour"><img src="img/outputs/feat-2.webp" width="64" height="64" alt="Dense matching features of another frame"></div>
+            <h3>Dense matching features</h3>
+            <p>192-d per pixel, decoded into sub-pixel matches with 2&times;2 covariances for guided BA.</p>
+          </div>
+          <div class="od-card">
+            <div class="od-vis"><svg viewBox="0 0 96 64" width="96" height="64" aria-hidden="true"><rect x="20" y="4" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.95"/><rect x="27" y="4" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="34" y="4" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="41" y="4" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="48" y="4" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="55" y="4" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="62" y="4" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="69" y="4" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="20" y="11" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="27" y="11" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.95"/><rect x="34" y="11" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="41" y="11" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="48" y="11" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="55" y="11" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="62" y="11" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="69" y="11" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="20" y="18" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="27" y="18" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="34" y="18" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.95"/><rect x="41" y="18" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="48" y="18" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="55" y="18" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="62" y="18" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="69" y="18" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="20" y="25" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="27" y="25" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="34" y="25" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="41" y="25" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.95"/><rect x="48" y="25" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="55" y="25" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="62" y="25" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="69" y="25" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="20" y="32" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="27" y="32" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="34" y="32" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="41" y="32" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="48" y="32" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.95"/><rect x="55" y="32" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="62" y="32" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="69" y="32" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="20" y="39" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="27" y="39" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="34" y="39" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="41" y="39" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="48" y="39" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="55" y="39" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.95"/><rect x="62" y="39" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="69" y="39" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="20" y="46" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="27" y="46" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="34" y="46" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="41" y="46" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="48" y="46" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="55" y="46" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="62" y="46" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.95"/><rect x="69" y="46" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="20" y="53" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="27" y="53" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.07"/><rect x="34" y="53" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="41" y="53" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="48" y="53" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.22"/><rect x="55" y="53" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="62" y="53" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.45"/><rect x="69" y="53" width="6.4" height="6.4" fill="#E05A00" fill-opacity="0.95"/><text x="16" y="12" font-size="7" fill="#5B636E" text-anchor="end">fov</text><text x="16" y="29" font-size="7" fill="#5B636E" text-anchor="end">t</text><text x="16" y="50" font-size="7" fill="#5B636E" text-anchor="end">R</text></svg></div>
+            <h3>Camera covariance</h3>
+            <p>An 8&times;8 Gaussian per camera over its field-of-view, translation and rotation errors.</p>
+          </div>
+          <div class="od-card">
+            <div class="od-vis"><svg viewBox="0 0 96 64" width="96" height="64" aria-hidden="true"><rect x="8" y="34" width="80" height="16" rx="3" fill="#EEF0F3" stroke="#5B636E" stroke-width="2"/><path d="M18 34v7M28 34v4M38 34v7M48 34v4M58 34v7M68 34v4M78 34v7" stroke="#5B636E" stroke-width="1.5"/><path d="M30 22 H66 M30 17 v10 M66 17 v10" stroke="#E05A00" stroke-width="2"/><circle cx="48" cy="22" r="3.5" fill="#E05A00"/><text x="48" y="12" font-size="11" fill="#B34700" text-anchor="middle">&#215;s &#177; &#963;</text></svg></div>
+            <h3>Metric scale &plusmn; &sigma;</h3>
+            <p>One factor that puts the reconstruction in meters, with its uncertainty.</p>
+          </div>
+          <div class="od-card">
+            <div class="od-vis"><svg viewBox="0 0 96 64" width="96" height="64" aria-hidden="true"><path d="M48 14 L30 58 L66 58 Z" fill="#FAE6D9" stroke="none"/><path d="M48 8 V52" stroke="#E05A00" stroke-width="2.5"/><path d="M41 46 L48 58 L55 46 Z" fill="#E05A00"/><text x="62" y="30" font-size="11" fill="#B34700" font-style="italic">g</text><rect x="20" y="6" width="16" height="12" rx="2" fill="#EEF0F3" stroke="#5B636E" stroke-width="1.5"/></svg></div>
+            <h3>Gravity &plusmn; &sigma;</h3>
+            <p>Direction of gravity in frame 0&rsquo;s camera, with an angular uncertainty.</p>
+          </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="results" class="results-intro">
+  <div class="wrap">
+    <h2>Interactive results</h2>
+    <p class="lede">
+      Each sample mixes 10 frames of one scene with 30 frames of three visually similar scenes. Pick a sample, then
+      explore it in the two viewers below.
+    </p>
+    <div class="sample-bar">
+      <span>Sample</span>
+      <div class="segmented" id="sample-tabs"></div>
+    </div>
+  </div>
+</section>
+
+<main>
+  <section id="outliers">
+    <div class="wrap">
+      <h2>Same-scene filtering and guided BA</h2>
+      <p class="lede">
+        The query frame (blue) comes with 9 frames of the same place (green) and 30 frames of three
+        visually similar places (red, dashed), mined by global-descriptor similarity. A single
+        40-frame forward pass scores every frame against the query. Frames scoring at or above one
+        global threshold, set to keep every same-scene frame over the whole benchmark, are kept and
+        reconstructed. Guided bundle adjustment then refines cameras and depth with matches from
+        R2R&rsquo;s own dense matcher. Ground-truth cameras (grey) are aligned to each prediction with a
+        similarity transform. Hover a frame to find its camera.
+      </p>
+      <div class="controls">
+        <div class="segmented" id="out-mode"></div>
+        <label class="control"><input type="checkbox" id="out-tint" checked> tint points of different-scene frames</label>
+        <label class="control">point size <input type="range" id="out-size" min="0.4" max="3" step="0.1" value="0.6"></label>
+      </div>
+      <table class="errors steps" id="out-table"></table>
+      <p class="table-note">Pose AUC and median errors over the 45 pairs of same-scene frames; precision is the same-scene share of frames 1&ndash;39. Click a row to show that step.</p>
+      <div class="viewer" id="out-viewer"></div>
+      <div class="legend">
+        <span><i style="background:var(--ref)"></i>query camera</span>
+        <span><i style="background:var(--same)"></i>same scene</span>
+        <span><i style="background:repeating-linear-gradient(90deg, var(--diff) 0 4px, transparent 4px 7px)"></i>different scene (dashed)</span>
+        <span><i style="background:#8A919B"></i>ground truth (aligned)</span>
+        <span><i style="background:#F0965A"></i>1σ translation uncertainty (feed-forward; toggle in the viewer)</span>
+      </div>
+      <div class="frame-grid" id="out-grid"></div>
+      <div class="score-chart" id="out-chart"></div>
+    </div>
+  </section>
+
+  <section id="matching">
+    <div class="wrap">
+      <h2>Dense matching</h2>
+      <p class="lede">
+        Move the mouse over the anchor view (click to keep a point). For every other view, R2R&rsquo;s dense
+        matcher shows where that point lands: the heatmap is the match probability, &#9671; is its peak, and &#9675; is the match guided matching found for
+        bundle adjustment.
+      </p>
+      <div class="controls">
+        <div class="segmented" id="m-norm"></div>
+        <label class="control">heatmap opacity <input type="range" id="m-opacity" min="0" max="1" step="0.05" value="0.75"></label>
+        <label class="control"><input type="checkbox" id="m-show-ba" checked> show guided-BA match</label>
+      </div>
+      <div class="panel-title">1 &middot; choose the anchor view</div>
+      <div class="anchor-strip" id="m-strip"></div>
+      <div class="match-layout">
+        <div>
+          <div class="panel-title" id="m-anchor-title">anchor view</div>
+          <div class="anchor-view" id="m-anchor"></div>
+        </div>
+        <div>
+          <div class="panel-title" id="m-focus-title">matched view</div>
+          <div class="anchor-view" id="m-focus"></div>
+        </div>
+      </div>
+      <div class="match-legend">
+        <span class="colorbar"><span>0</span><canvas id="m-colorbar" width="256" height="1"></canvas><span id="m-colorbar-max">match probability 1</span></span>
+        <span><b class="mk">&#9671;</b> most likely match</span>
+        <span><b class="mk ok">&#9675;</b> guided-BA match, accepted</span>
+        <span><b class="mk no">&#9675;</b> dashed: rejected by the BA tests</span>
+      </div>
+      <div class="panel-title grid-title">2 &middot; every other view: hover to enlarge, click to list all its matches below <span class="hint">(peak probability &middot; &#10003; accepted, &#10005; rejected, &ndash; no guided-BA match)</span></div>
+      <div class="target-grid" id="m-targets"></div>
+
+      <div class="pair-view">
+        <div class="panel-title">3 &middot; all guided-BA matches between two views</div>
+        <div class="controls">
+          <label class="control">view A <select id="p-a"></select></label>
+          <label class="control">view B <select id="p-b"></select></label>
+          <label class="control">matches shown (max = all) <input type="range" id="p-n" min="20" max="1500" step="10" value="1500"></label>
+          <label class="control">min probability <input type="range" id="p-min" min="0" max="0.99" step="0.01" value="0.5"></label>
+          <label class="control"><input type="checkbox" id="p-accepted" checked> accepted by BA tests only</label>
+        </div>
+        <div class="pair-canvas" id="p-canvas"></div>
+        <div class="note" id="p-note"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<section id="acknowledgements" class="ack">
+  <div class="wrap">
+    <h2>Acknowledgements</h2>
+    <p>
+      We especially thank Jianyuan Wang for his early guidance on applications of register tokens and the information
+      stored in them, and for his foundational work on VGGT.
+    </p>
+    <p>
+      We also thank Andrew Fu, Anshul Jaiswal, Christian Richardt, Clark Kang, Duncan Zauss, Elias
+      Vansteenkiste, Fede Camposeco, Jan-Michael Frahm, Janahan Ramanan, Jason Yu-Tseh Chi, Jeremy Carson,
+      Johannes Sch&ouml;nberger, Linfei Pan, Manuel Knott, Manuel L&oacute;pez-Antequera, Marcelo Simoes Wolf,
+      Matthew Saraceno, Michael Waechter, Mingyu Chen, Natesh Srinivasan, Nikhil Keetha, Peter Kontschieder,
+      Shai Segev, and Yiming Chen for their discussions and support during development.
+    </p>
+  </div>
+</section>
+
+<section id="bibtex">
+  <div class="wrap">
+    <h2>BibTeX</h2>
+    <div class="bibtex">
+      <button type="button" class="copy" id="bibtex-copy">Copy</button>
+      <pre id="bibtex-text">@article{sheridan2026r2r,
+  title   = {Reconstruct to Recognize: Geometric Pretraining as a Foundation for Visual Disambiguation},
+  author  = {Sheridan, Kevin and Cohen, Andrea and Price, True and Bapat, Akash and Oth, Luc},
+  journal = {arXiv preprint},
+  year    = {2026}
+}</pre>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p class="credits">
+      Interactive samples use images from
+      <a href="https://www.microsoft.com/en-us/research/project/rgb-d-dataset-7-scenes/">7-Scenes</a>,
+      <a href="https://www.eth3d.net/">ETH3D</a>,
+      <a href="https://projects.asl.ethz.ch/datasets/doku.php?id=kmavvisualinertialdatasets">EuRoC</a>,
+      <a href="https://dazinovic.github.io/neural-rgbd-surface-reconstruction/">Neural RGB-D</a>,
+      <a href="https://smerf-3d.github.io/">SMERF</a>, and
+      <a href="https://www.tanksandtemples.org/">Tanks and Temples</a>.
+      The repository is licensed under the
+      <a href="https://github.com/facebookresearch/r2r/blob/main/LICENSE">FAIR Noncommercial Research License</a>.
+    </p>
+    <p class="legal">
+      Copyright &copy; 2026 Meta Platforms, Inc.
+      <span class="sep">&middot;</span> <a href="https://opensource.fb.com/legal/terms">Terms of Use</a>
+      <span class="sep">&middot;</span> <a href="https://opensource.fb.com/legal/privacy">Privacy Policy</a>
+    </p>
+  </div>
+</footer>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script src="data/samples.js"></script>
+<script src="assets/viewer3d.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>
